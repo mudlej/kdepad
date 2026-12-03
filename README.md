@@ -90,7 +90,7 @@ kdepad pick       open the list of hidden windows
 kdepad reload     re-read the config
 kdepad restore    bring every hidden window back
 kdepad quit       restore, then stop
-kdepad uninstall  remove autostart, launcher entry and PATH link
+kdepad uninstall  remove autostart, launcher entry, icon and PATH link
 ```
 
 ## Limits
