@@ -105,14 +105,15 @@ try:
                               QSocketNotifier, Qt, QTimer, QUrl, pyqtClassInfo, pyqtSignal, pyqtSlot)
     from PyQt6.QtDBus import (QDBus, QDBusConnection, QDBusMessage, QDBusPendingCallWatcher,
                               QDBusPendingReply, QDBusServiceWatcher, QDBusUnixFileDescriptor)
-    from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPainter, QPalette, QPen, QPixmap
+    from PyQt6.QtGui import (QColor, QDesktopServices, QIcon, QImage, QPainter, QPalette, QPen, QPixmap, QTextLayout,
+                             QTextOption)
     from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView,
                                  QListWidget, QListWidgetItem, QMenu, QMessageBox, QSlider, QStyle, QStyledItemDelegate,
                                  QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 except ImportError as error:
     offer_pyqt_install(error)
 
-VERSION = "0.3.0"  # a release is the tag v<VERSION> with this file attached
+VERSION = "0.4.0"  # a release is the tag v<VERSION> with this file attached
 SERVICE = "org.kdepad.Daemon"
 OBJECT = "/Daemon"
 PLUGIN = "kdepad"
@@ -515,15 +516,44 @@ class Cards(QStyledItemDelegate):
             badge = QRect(0, 0, side, side)
             badge.moveCenter(box.center().toPoint())
             icon_for(window).paint(painter, badge)
-        # Under it, the app icon and the title, centred as one.
+        # Under it, the app icon and the title on up to two lines with the app at the end, centred as one.
         lead = 24 if pixmap else 0
-        line = QRectF(card.left() + 10, box.bottom() + 8, card.width() - 20, card.bottom() - box.bottom() - 16)
-        title = metrics.elidedText(title_of(window), Qt.TextElideMode.ElideRight, int(line.width() - lead))
-        left = line.center().x() - (lead + metrics.horizontalAdvance(title)) / 2
+        width = card.width() - 20 - lead
+        title, app = title_of(window), window["app"] or window["cls"]
+        app = app if app and app != title else ""
+        whole = metrics.horizontalAdvance(title)
+        if whole + metrics.horizontalAdvance(app) + 8 <= width:
+            lines = [title]
+        elif whole <= width:  # the app gets the second line to itself
+            lines = [title, ""]
+            app = metrics.elidedText(app, Qt.TextElideMode.ElideRight, int(width))
+        else:
+            layout = QTextLayout(title, option.font)
+            wrap = QTextOption()
+            wrap.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            layout.setTextOption(wrap)
+            layout.beginLayout()
+            first = layout.createLine()
+            first.setLineWidth(width)
+            layout.endLayout()
+            app = metrics.elidedText(app, Qt.TextElideMode.ElideRight, int(width * 0.45))
+            rest = title[first.textLength():].strip()
+            lines = [title[:first.textLength()].rstrip(),
+                     metrics.elidedText(rest, Qt.TextElideMode.ElideRight,
+                                        int(width - metrics.horizontalAdvance(app) - 8 if app else width))]
+        room = metrics.horizontalAdvance(app) + 8 if app else 0
+        widths = [metrics.horizontalAdvance(text_line) for text_line in lines]
+        widths[-1] += room
+        left = card.center().x() - (lead + max(widths)) / 2
+        top, step = box.bottom() + 10, metrics.lineSpacing()
         if pixmap:
-            icon_for(window).paint(painter, QRect(int(left), int(line.center().y() - 9), 18, 18))
-        painter.drawText(QRectF(left + lead, line.top(), line.right() - left - lead, line.height()),
-                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, title)
+            icon_for(window).paint(painter, QRect(int(left), int(top + (metrics.height() - 18) / 2), 18, 18))
+        for number, text_line in enumerate(lines):
+            painter.drawText(QPointF(left + lead, top + number * step + metrics.ascent()), text_line)
+        if app:
+            painter.setPen(faded(text, 140))
+            painter.drawText(QPointF(left + lead + widths[-1] - room + 8 if lines[-1] else left + lead,
+                                     top + (len(lines) - 1) * step + metrics.ascent()), app)
 
     def paint_row(self, painter, option, card, window, text):
         metrics = option.fontMetrics
@@ -706,7 +736,8 @@ class Picker(QWidget):
     def cell(self):
         """The least room one window takes in the grid."""
         thumb = thumb_size(self.thumb_width)
-        return QSize(thumb.width() + 28, thumb.height() + max(self.fontMetrics().height(), 18) + 36)
+        metrics = self.fontMetrics()
+        return QSize(thumb.width() + 28, thumb.height() + metrics.lineSpacing() + max(metrics.height(), 18) + 36)
 
     def bar_room(self):
         """The width a grid loses to its scroll bar: QListView leaves that out whether the bar shows or not."""
